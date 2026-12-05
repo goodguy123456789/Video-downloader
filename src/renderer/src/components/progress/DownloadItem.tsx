@@ -19,6 +19,7 @@ function formatSize(bytes: number): string {
 const STATUS_CONFIG = {
   pending:    { label: '待采集', dot: 'var(--sage)',   bar: 'var(--sage)'  },
   downloading:{ label: '采集中', dot: 'var(--moss)',   bar: 'var(--moss)'  },
+  merging:    { label: '合并中', dot: 'var(--moss)',   bar: 'var(--moss)'  },
   completed:  { label: '已入库', dot: 'var(--gold)',   bar: 'var(--gold)'  },
   failed:     { label: '采集失败', dot: 'var(--berry)', bar: 'var(--berry)' },
   cancelled:  { label: '已取消', dot: 'var(--sage)',   bar: 'var(--sage-light)' }
@@ -31,7 +32,7 @@ export default function DownloadItem({
   const config = STATUS_CONFIG[item.status]
   const isDone   = item.status === 'completed'
   const isFailed = item.status === 'failed' || item.status === 'cancelled'
-  const isActive = item.status === 'downloading' || item.status === 'pending'
+  const isActive = item.status === 'downloading' || item.status === 'merging' || item.status === 'pending'
 
   return (
     <div
@@ -201,11 +202,14 @@ export default function DownloadItem({
               {item.error.slice(0, 80)}
             </p>
           )}
+          {isDone && item.historySaved === false && (
+            <p role="status">视频已保存，下载历史写入失败。</p>
+          )}
 
           {/* 操作按钮 */}
           {(isActive || isDone) && (
             <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-              {isActive && (
+              {isActive && item.status !== 'pending' && (
                 <button
                   onClick={() => onCancel(item.taskId)}
                   className="btn-ghost"

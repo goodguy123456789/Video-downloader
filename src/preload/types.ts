@@ -13,6 +13,7 @@ export const IPC_CHANNELS = {
   DOWNLOAD_PROGRESS: 'download:progress',
   DOWNLOAD_COMPLETED: 'download:completed',
   DOWNLOAD_FAILED: 'download:failed',
+  DOWNLOAD_CANCELLED: 'download:cancelled',
 
   // history
   HISTORY_GET_ALL: 'history:getAll',
@@ -61,11 +62,22 @@ export interface VideoInfo {
 }
 
 // 下载任务状态
-export type DownloadStatus = 'pending' | 'downloading' | 'completed' | 'failed' | 'cancelled'
+export type DownloadStatus = 'pending' | 'downloading' | 'merging' | 'completed' | 'failed' | 'cancelled'
+
+export interface DownloadRequest {
+  taskId: string
+  url: string
+  formatId: string
+  outputDir: string
+  title: string
+  thumbnail: string
+  formatLabel: string
+}
 
 // 下载进度
 export interface DownloadProgress {
   taskId: string
+  status: 'downloading' | 'merging'
   percent: number
   speed: string
   eta: string
@@ -77,6 +89,11 @@ export interface DownloadCompleted {
   taskId: string
   filePath: string
   fileSize: number
+  historySaved?: boolean
+}
+
+export interface DownloadCancelled {
+  taskId: string
 }
 
 // 下载失败
@@ -125,7 +142,7 @@ export interface ElectronAPI {
 
   // video
   parseVideo: (url: string) => Promise<VideoInfo>
-  downloadVideo: (url: string, formatId: string, outputDir: string) => Promise<{ taskId: string }>
+  downloadVideo: (request: DownloadRequest) => Promise<void>
   cancelDownload: (taskId: string) => Promise<{ success: boolean }>
 
   // history
@@ -151,6 +168,7 @@ export interface ElectronAPI {
   onDownloadProgress: (callback: (data: DownloadProgress) => void) => () => void
   onDownloadCompleted: (callback: (data: DownloadCompleted) => void) => () => void
   onDownloadFailed: (callback: (data: DownloadFailed) => void) => () => void
+  onDownloadCancelled: (callback: (data: DownloadCancelled) => void) => () => void
   onYtdlpInitProgress: (callback: (data: YtdlpInitProgress) => void) => () => void
 }
 

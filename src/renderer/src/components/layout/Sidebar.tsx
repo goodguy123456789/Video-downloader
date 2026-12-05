@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { useAppStore } from '../../store/appStore'
-import type { CookieBrowser } from '../../../../../preload/types'
+import type { CookieBrowser } from '../../../../preload/types'
 
 export type TabType = 'downloader' | 'history'
 

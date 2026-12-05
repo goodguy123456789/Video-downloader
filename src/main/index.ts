@@ -1,12 +1,10 @@
 import { app, BrowserWindow, nativeTheme, session } from 'electron'
 import path from 'path'
 import { registerAllHandlers } from './ipc'
-import { initYtdlp } from './services/ytdlp/ytdlpManager'
 import { cleanupAll } from './services/download/downloadManager'
 import { loadSettings } from './services/settings/settingsStore'
 
-// 开发环境检测
-const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
+const rendererUrl = process.env.ELECTRON_RENDERER_URL
 
 let mainWindow: BrowserWindow | null = null
 
@@ -22,7 +20,7 @@ function createWindow(): void {
     backgroundColor: '#0f172a',
     titleBarStyle: 'hidden',
     show: false,            // 等内容加载完再显示
-    icon: path.join(__dirname, '../../resources/icon.ico').replace('app.asar', 'app.asar.unpacked'),
+    icon: app.isPackaged ? path.join(process.resourcesPath, 'icon.ico') : path.join(app.getAppPath(), 'resources', 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -31,16 +29,16 @@ function createWindow(): void {
     }
   })
 
-  // 注册所有 IPC handler
-  registerAllHandlers()
+  mainWindow.webContents.on('will-navigate', event => event.preventDefault())
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
 
   mainWindow.on('ready-to-show', () => {
     mainWindow?.show()
   })
 
   // 加载页面
-  if (isDev) {
-    mainWindow.loadURL('http://localhost:5173')
+  if (rendererUrl && !app.isPackaged) {
+    mainWindow.loadURL(rendererUrl)
     mainWindow.webContents.openDevTools()
   } else {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
@@ -50,6 +48,7 @@ function createWindow(): void {
 app.whenReady().then(async () => {
   // 加载持久化设置
   loadSettings()
+  registerAllHandlers()
   // 注入 Referer 头，解决 B站/抖音等平台 CDN 防盗链问题
   session.defaultSession.webRequest.onBeforeSendHeaders(
     { urls: ['https://*/*', 'http://*/*'] },
@@ -69,19 +68,6 @@ app.whenReady().then(async () => {
   )
 
   createWindow()
-
-  // 初始化 yt-dlp（在后台运行，进度通过 IPC 推送）
-  initYtdlp((percent, status) => {
-    BrowserWindow.getAllWindows().forEach((win) => {
-      if (!win.isDestroyed()) {
-        win.webContents.send('ytdlp:initProgress', { percent, status })
-      }
-    })
-  }).then((result) => {
-    console.log('[ytdlp]', result)
-  }).catch((err) => {
-    console.error('[ytdlp] 初始化失败:', err)
-  })
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

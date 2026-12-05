@@ -1,5 +1,5 @@
 import React from 'react'
-import type { VideoFormat } from '../../../../../preload/types'
+import type { VideoFormat } from '../../../../preload/types'
 
 interface FormatSelectorProps {
   formats: VideoFormat[]

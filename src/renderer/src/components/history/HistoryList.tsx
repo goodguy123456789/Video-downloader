@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import type { HistoryItem } from '../../../../../preload/types'
+import type { HistoryItem } from '../../../../preload/types'
 
 function formatSize(bytes: number): string {
   if (!bytes) return ''

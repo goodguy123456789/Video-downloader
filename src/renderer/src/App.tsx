@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import type { VideoInfo, VideoFormat } from '../../../preload/types'
+import type { VideoInfo, VideoFormat } from '../../preload/types'
 import TitleBar from './components/layout/TitleBar'
 import Sidebar, { type TabType } from './components/layout/Sidebar'
 import UrlInput from './components/downloader/UrlInput'
@@ -45,7 +45,7 @@ export default function App(): React.ReactElement {
   const [cookieModal, setCookieModal]   = useState<'first-launch' | 'error' | null>(null)
 
   const { setYtdlpStatus, setYtdlpVersion, setYtdlpInitProgress, setYtdlpError } = useAppStore()
-  const { addItem, updateProgress, setCompleted, setFailed } = useDownloadStore()
+  const { addItem, setStarted, updateProgress, setCompleted, setFailed, setCancelled } = useDownloadStore()
 
   // 初始化 yt-dlp
   useEffect(() => {
@@ -53,7 +53,6 @@ export default function App(): React.ReactElement {
     setYtdlpStatus('checking')
     const unsub = window.electronAPI.onYtdlpInitProgress(({ percent, status }) => {
       setYtdlpInitProgress(percent, status)
-      setYtdlpStatus(percent < 100 ? 'downloading' : 'checking')
     })
     window.electronAPI.ytdlpInit().then(result => {
       if (result.status === 'ready') {
@@ -80,12 +79,13 @@ export default function App(): React.ReactElement {
   useEffect(() => {
     if (!window.electronAPI) return
     const u1 = window.electronAPI.onDownloadProgress(d => {
-      updateProgress(d.taskId, { percent: d.percent, speed: d.speed, eta: d.eta, filename: d.filename })
+      updateProgress(d.taskId, { status: d.status, percent: d.percent, speed: d.speed, eta: d.eta, filename: d.filename })
     })
-    const u2 = window.electronAPI.onDownloadCompleted(d => setCompleted(d.taskId, d.filePath, d.fileSize))
+    const u2 = window.electronAPI.onDownloadCompleted(d => setCompleted(d.taskId, d.filePath, d.fileSize, d.historySaved))
     const u3 = window.electronAPI.onDownloadFailed(d => setFailed(d.taskId, d.error))
-    return () => { u1(); u2(); u3() }
-  }, [updateProgress, setCompleted, setFailed])
+    const u4 = window.electronAPI.onDownloadCancelled(d => setCancelled(d.taskId))
+    return () => { u1(); u2(); u3(); u4() }
+  }, [updateProgress, setCompleted, setFailed, setCancelled])
 
   const handleParse = useCallback(async (url: string) => {
     setIsParsing(true)
@@ -116,14 +116,19 @@ export default function App(): React.ReactElement {
     const fmt = videoInfo.formats.find((f: VideoFormat) => f.id === selectedFormat)
     if (!fmt) return
     setIsDownloading(true)
+    const taskId = crypto.randomUUID()
+    const task = { taskId, title: videoInfo.title, thumbnail: videoInfo.thumbnail, formatLabel: fmt.label }
+    addItem(task)
     try {
-      const { taskId } = await window.electronAPI.downloadVideo(videoInfo.webpage_url, selectedFormat, outputDir)
-      addItem({ taskId, title: videoInfo.title, thumbnail: videoInfo.thumbnail, formatLabel: fmt.label })
+      await window.electronAPI.downloadVideo({ ...task, url: videoInfo.webpage_url, formatId: selectedFormat, outputDir })
+      setStarted(taskId)
       setVideoInfo(null)
       setSelectedFormat('')
       setParseError('')
     } catch (err) {
-      setParseError(err instanceof Error ? err.message : '启动下载失败')
+      const message = err instanceof Error ? stripIpcPrefix(err.message) : '启动下载失败'
+      setFailed(taskId, message)
+      setParseError(message)
     } finally {
       setIsDownloading(false)
     }

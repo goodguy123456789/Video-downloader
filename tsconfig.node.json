@@ -2,12 +2,13 @@
   "compilerOptions": {
     "composite": true,
     "target": "ES2022",
-    "module": "CommonJS",
+    "module": "ESNext",
     "moduleResolution": "bundler",
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "noEmit": true,
+    "tsBuildInfoFile": "./node_modules/.cache/video-downloader/tsconfig.node.tsbuildinfo",
     "baseUrl": ".",
     "paths": {
       "@main/*": ["src/main/*"],

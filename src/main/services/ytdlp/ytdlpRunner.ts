@@ -1,8 +1,8 @@
 import { spawn, ChildProcess } from 'child_process'
-import { getYtdlpPath } from '../../utils/pathUtils'
+import { getYtdlpPath } from './ytdlpManager'
 
 /** 将 yt-dlp 常见英文错误转换为友好中文提示 */
-function translateYtdlpError(raw: string): string {
+export function translateYtdlpError(raw: string): string {
   if (!raw) return raw
 
   // Chrome/Edge Cookie 数据库锁定（浏览器正在运行时）
@@ -68,7 +68,7 @@ export interface RunnerOptions {
   args: string[]
   onOutput: (line: string) => void
   onError: (line: string) => void
-  onExit: (code: number | null) => void
+  onExit: (code: number | null, error?: Error) => void
   timeout?: number
 }
 
@@ -88,9 +88,17 @@ export function runYtdlp(options: RunnerOptions): RunnerResult {
 
   let stdoutBuffer = ''
   let stderrBuffer = ''
+  let exited = false
+  let timeoutHandle: NodeJS.Timeout | undefined
+  const exit = (code: number | null, error?: Error) => {
+    if (exited) return
+    exited = true
+    if (timeoutHandle) clearTimeout(timeoutHandle)
+    onExit(code, error)
+  }
 
-  child.stdout.on('data', (data: Buffer) => {
-    stdoutBuffer += data.toString()
+  child.stdout.setEncoding('utf8').on('data', (data: string) => {
+    stdoutBuffer += data
     const lines = stdoutBuffer.split('\n')
     stdoutBuffer = lines.pop() ?? ''
     lines.forEach((line) => {
@@ -99,8 +107,8 @@ export function runYtdlp(options: RunnerOptions): RunnerResult {
     })
   })
 
-  child.stderr.on('data', (data: Buffer) => {
-    stderrBuffer += data.toString()
+  child.stderr.setEncoding('utf8').on('data', (data: string) => {
+    stderrBuffer += data
     const lines = stderrBuffer.split('\n')
     stderrBuffer = lines.pop() ?? ''
     lines.forEach((line) => {
@@ -109,44 +117,40 @@ export function runYtdlp(options: RunnerOptions): RunnerResult {
     })
   })
 
-  child.on('close', (code) => {
+  child.once('error', (error) => exit(null, error))
+  child.once('close', (code) => {
+    if (exited) return
     if (stdoutBuffer.trim()) onOutput(stdoutBuffer.trim())
     if (stderrBuffer.trim()) onError(stderrBuffer.trim())
-    onExit(code)
+    exit(code)
   })
 
   // 超时处理（仅用于 --dump-json 解析，不用于下载）
-  let timeoutHandle: NodeJS.Timeout | null = null
   if (timeout > 0) {
     timeoutHandle = setTimeout(() => {
       killProcess(child)
     }, timeout)
-    child.on('close', () => {
-      if (timeoutHandle) clearTimeout(timeoutHandle)
-    })
   }
 
-  const kill = () => killProcess(child)
+  let killRequested = false
+  const kill = () => {
+    if (exited || killRequested) return
+    killRequested = true
+    killProcess(child)
+  }
   return { process: child, kill }
 }
 
 /** 强制终止进程（包括子进程树） */
 export function killProcess(child: ChildProcess): void {
-  if (!child.pid || child.killed) return
-  try {
-    // Windows 上 kill() 不可靠，使用 taskkill 终止整个进程树
-    spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
-      windowsHide: true,
-      detached: true
-    }).unref()
-  } catch {
-    // 回退到普通 kill
-    try {
-      child.kill('SIGTERM')
-    } catch {
-      // 忽略
-    }
+  if (!child.pid || child.killed || child.exitCode !== null || child.signalCode !== null) return
+  const fallback = () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
   }
+  if (process.platform !== 'win32') return fallback()
+  const terminator = spawn('taskkill.exe', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' })
+  terminator.once('error', fallback)
+  terminator.once('close', (code) => { if (code !== 0) fallback() })
 }
 
 /** 运行 yt-dlp 并收集完整输出（用于 --dump-json） */
@@ -158,15 +162,20 @@ export function runYtdlpCollect(args: string[], timeoutMs = 60000): Promise<stri
     let stdout = ''
     let stderr = ''
 
-    child.stdout.on('data', (d: Buffer) => { stdout += d.toString() })
-    child.stderr.on('data', (d: Buffer) => { stderr += d.toString() })
+    child.stdout.setEncoding('utf8').on('data', (d: string) => { stdout += d })
+    child.stderr.setEncoding('utf8').on('data', (d: string) => { stderr += d })
 
     const timer = setTimeout(() => {
       killProcess(child)
       reject(new Error('yt-dlp 超时（解析视频信息超过 60 秒）'))
     }, timeoutMs)
 
-    child.on('close', (code) => {
+    child.once('error', (error) => {
+      clearTimeout(timer)
+      reject(new Error(`无法启动 yt-dlp（${error.message}）`))
+    })
+
+    child.once('close', (code) => {
       clearTimeout(timer)
       if (code === 0) {
         resolve(stdout)

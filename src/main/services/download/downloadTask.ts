@@ -1,4 +1,4 @@
-import type { DownloadStatus } from '../../../preload/types'
+import type { DownloadRequest, DownloadStatus } from '../../../preload/types'
 import type { RunnerResult } from '../ytdlp/ytdlpRunner'
 
 export interface DownloadTask {
@@ -22,16 +22,8 @@ export interface DownloadTask {
 }
 
 /** 创建新的下载任务 */
-export function createDownloadTask(params: {
-  url: string
-  formatId: string
-  outputDir: string
-  title: string
-  thumbnail: string
-  formatLabel: string
-}): DownloadTask {
+export function createDownloadTask(params: DownloadRequest): DownloadTask {
   return {
-    taskId: `task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     ...params,
     status: 'pending',
     percent: 0,

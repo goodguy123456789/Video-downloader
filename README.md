@@ -5,8 +5,8 @@
 <h1 align="center">万能视频下载器</h1>
 
 <p align="center">
-  <strong>一键下载 B站大会员 · YouTube Premium · 1000+ 平台视频</strong><br/>
-  无需命令行，解决网页版无法下载、会员视频无法保存的痛点
+  <strong>Windows 桌面视频下载器</strong><br/>
+  粘贴视频链接，选择格式，下载并保存到本机
 </p>
 
 <p align="center">
@@ -32,29 +32,11 @@
 
 ## 功能亮点
 
-### 解决会员视频无法下载
-通过导入浏览器 cookies，让下载器"假装"成你已登录的账号，从而突破会员限制，下载 **B站大会员 / Anime / 课程** 等付费内容。
-
-### 支持 1000+ 视频平台
-底层基于 [yt-dlp](https://github.com/yt-dlp/yt-dlp)，原生支持：
-
-| 平台 | 支持内容 |
-|------|----------|
-| **B站 (bilibili.com)** | 普通视频、大会员番剧、课程、直播回放 |
-| **YouTube** | 普通视频、Premium 内容、播放列表 |
-| **抖音 / TikTok** | 短视频、无水印下载 |
-| **微博 / 微信视频号** | 视频内容 |
-| **Twitter / X** | 视频推文 |
-| **1000+ 其他平台** | 自动识别，覆盖主流全球视频站 |
-
-### 画质自由选择
-解析完成后展示所有可用格式，从 **4K / 1080P** 到纯音频，按需选择。
-
-### 开箱即用，无需配置
-- 首次启动**自动下载 yt-dlp 核心引擎**，无需手动安装任何依赖
-- 界面全中文，新手友好
-- 下载进度实时显示，支持**随时取消**
-- 自动记录历史下载记录
+- 使用 [yt-dlp](https://github.com/yt-dlp/yt-dlp) 解析单个视频链接。可用站点和画质随源站及账号权限变化。
+- 部分站点（例如 YouTube）可能还需要单独安装 yt-dlp 支持的 JavaScript 运行时，例如 Deno。
+- 在解析出的画质与音频选项中选择，按需使用 FFmpeg 合并分离的音视频流。
+- 下载列表显示进度、合并、失败与取消。确认成品存在后，才记录成功历史。
+- Windows x64 安装版和便携版包含媒体工具，启动时检测 yt-dlp 和 FFmpeg。
 
 ---
 
@@ -66,18 +48,18 @@
 
 ## 下载安装
 
-前往 [Releases](../../releases) 页面下载最新版本：
+公开版本上传后，可前往 [Releases](../../releases) 下载。
 
 | 安装包 | 说明 |
 |--------|------|
 | `万能视频下载器 Setup x.x.x.exe` | 标准安装版，可自定义安装目录 |
 | `万能视频下载器 x.x.x.exe` | 免安装便携版，下载即用 |
 
-> 系统要求：Windows 10 / 11 x64
+> 打包目标为 Windows x64。Windows 10 的独立兼容性验证待完成。
 
 ---
 
-## 如何下载会员视频（B站大会员）
+## 导入你自己的登录 Cookie
 
 1. **安装浏览器扩展**
    在 Chrome / Edge 扩展商店搜索 **`get cookies txt`**（开发者：yaagame）并安装
@@ -95,22 +77,36 @@
 
 ---
 
-## 本地开发
+## 本地开发和打包
 
-```bash
+```powershell
 # 克隆项目
 git clone https://github.com/goodguy123456789/Video-downloader.git
 cd video-downloader
 
 # 安装依赖
-npm install
+npm.cmd ci
+
+# 获取并校验固定版本的 Windows x64 媒体工具
+npm.cmd run prepare:media
 
 # 启动开发模式
-npm run dev
+npm.cmd run dev
 
-# 打包为 Windows 安装程序
-npm run build
+# 检查两个 TypeScript 项目并运行下载回归
+npm.cmd run verify
+
+# 本地构建安装版和便携版，产物保存到 dist
+npm.cmd run build
 ```
+
+已有同版本文件时，可将本地 `yt-dlp.exe` 和 FFmpeg ZIP 传给准备脚本。脚本会按同样的 SHA-256 校验文件。
+
+```powershell
+npm.cmd run prepare:media -- --yt-dlp 'C:\Downloads\yt-dlp.exe' --ffmpeg-zip 'C:\Downloads\ffmpeg-9.0.2-essentials_build.zip'
+```
+
+构建使用 [yt-dlp 2026.11.23](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.11.23) 和 [Gyan FFmpeg 9.0.2 Essentials](https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2)。打包目录内包含 FFmpeg 随附的许可证。发布前应检查对应版本的第三方许可和源码材料。
 
 **技术栈：**
 - [Electron](https://electronjs.org/) — 跨平台桌面应用框架

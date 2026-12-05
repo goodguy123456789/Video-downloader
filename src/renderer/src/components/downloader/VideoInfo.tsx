@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import type { VideoInfo } from '../../../../../preload/types'
+import type { VideoInfo } from '../../../../preload/types'
 
 interface VideoInfoProps {
   info: VideoInfo

@@ -2,13 +2,14 @@ import { app } from 'electron'
 import path from 'path'
 import os from 'os'
 
-/** yt-dlp 可执行文件路径 */
-export function getYtdlpPath(): string {
-  return path.join(app.getPath('userData'), 'bin', 'yt-dlp.exe')
+/** 随应用发布的媒体工具目录 */
+export function getBundledMediaToolsDir(): string {
+  const resourcesDir = app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources')
+  return path.join(resourcesDir, 'bin')
 }
 
-/** yt-dlp bin 目录 */
-export function getYtdlpBinDir(): string {
+/** 用户可以手动补充媒体工具的目录 */
+export function getUserMediaToolsDir(): string {
   return path.join(app.getPath('userData'), 'bin')
 }
 

@@ -1,10 +1,38 @@
-import { ipcMain } from 'electron'
+import { ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
 import { IPC_CHANNELS } from '../../preload/types'
-import type { VideoInfo, VideoFormat } from '../../preload/types'
+import type { DownloadRequest, VideoInfo, VideoFormat } from '../../preload/types'
 import { runYtdlpCollect } from '../services/ytdlp/ytdlpRunner'
 import { startDownload, cancelDownload } from '../services/download/downloadManager'
 import { getDefaultDownloadDir } from '../utils/pathUtils'
 import { getCookieArgs, getProxyArgs } from '../services/settings/settingsStore'
+import { initYtdlp } from '../services/ytdlp/ytdlpManager'
+
+function validateSender(event: IpcMainInvokeEvent): void {
+  if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
+    throw new Error('无效的下载请求来源')
+  }
+}
+
+function validateUrl(value: unknown): string {
+  if (typeof value === 'string' && value.length <= 4096) {
+    try {
+      const url = new URL(value)
+      if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href
+    } catch { /* The input is not a URL. */ }
+  }
+  throw new Error('请输入有效的 HTTP 或 HTTPS 视频链接')
+}
+
+function validateTaskId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)
+}
+
+async function ensureTools(): Promise<void> {
+  const result = await initYtdlp()
+  if (result.status !== 'ready') throw new Error(result.error)
+}
 
 /** 格式化秒数为 MM:SS 或 HH:MM:SS */
 function formatDuration(seconds: number): string {
@@ -98,17 +126,20 @@ function parseFormats(rawFormats: unknown[]): VideoFormat[] {
 
 export function registerVideoHandlers(): void {
   // 解析视频信息
-  ipcMain.handle(IPC_CHANNELS.VIDEO_PARSE, async (_, { url }: { url: string }) => {
-    if (!url || !url.startsWith('http')) {
-      throw new Error('请输入有效的视频链接')
-    }
+  ipcMain.handle(IPC_CHANNELS.VIDEO_PARSE, async (event, request: { url?: unknown } | null) => {
+    validateSender(event)
+    const url = validateUrl(request?.url)
+    await ensureTools()
 
     const output = await runYtdlpCollect([
       '--dump-json',
+      '--ignore-config',
+      '--encoding', 'utf-8',
       '--no-download',
       '--no-playlist',
       ...getCookieArgs(),
       ...getProxyArgs(),
+      '--',
       url
     ], 60000)
 
@@ -137,23 +168,35 @@ export function registerVideoHandlers(): void {
   // 开始下载
   ipcMain.handle(
     IPC_CHANNELS.VIDEO_DOWNLOAD,
-    async (_, { url, formatId, outputDir, title, thumbnail, formatLabel }: {
-      url: string
-      formatId: string
-      outputDir: string
-      title: string
-      thumbnail: string
-      formatLabel: string
-    }) => {
+    async (event, request: Partial<DownloadRequest> | null) => {
+      validateSender(event)
+      const { taskId, url, formatId, outputDir, title, thumbnail, formatLabel } = request ?? {}
+      if (!validateTaskId(taskId) || typeof formatId !== 'string' || !/^[A-Za-z0-9_.:+-]{1,200}$/.test(formatId)) {
+        throw new Error('无效的任务编号或下载格式')
+      }
+      const mediaUrl = validateUrl(url)
+      if (typeof outputDir !== 'string' || (outputDir && (!path.isAbsolute(outputDir) || outputDir.includes('\0')))) {
+        throw new Error('请选择有效的下载目录')
+      }
+      if (typeof title !== 'string' || !title.trim() || title.length > 4096 || typeof formatLabel !== 'string' || formatLabel.length > 512 || typeof thumbnail !== 'string' || thumbnail.length > 8192) {
+        throw new Error('缺少有效的视频信息，请重新解析')
+      }
+      await ensureTools()
       const dir = outputDir || getDefaultDownloadDir()
-      const taskId = await startDownload({ url, formatId, outputDir: dir, title, thumbnail, formatLabel })
-      return { taskId }
+      try {
+        await fs.mkdir(dir, { recursive: true })
+      } catch {
+        throw new Error('无法创建下载目录，请换一个可写的目录')
+      }
+      startDownload({ taskId, url: mediaUrl, formatId, outputDir: dir, title, thumbnail, formatLabel }, event.sender)
     }
   )
 
   // 取消下载
-  ipcMain.handle(IPC_CHANNELS.VIDEO_CANCEL, async (_, { taskId }: { taskId: string }) => {
-    const success = cancelDownload(taskId)
+  ipcMain.handle(IPC_CHANNELS.VIDEO_CANCEL, (event, request: { taskId?: unknown } | null) => {
+    validateSender(event)
+    const taskId = request?.taskId
+    const success = validateTaskId(taskId) && cancelDownload(taskId, event.sender.id)
     return { success }
   })
 }

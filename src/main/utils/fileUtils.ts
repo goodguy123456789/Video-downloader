@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { randomUUID } from 'node:crypto'
 
 /** 确保目录存在，不存在则创建 */
 export async function ensureDir(dirPath: string): Promise<void> {
@@ -40,5 +41,11 @@ export async function readJsonFile<T>(filePath: string, defaultValue: T): Promis
 export async function writeJsonFile<T>(filePath: string, data: T): Promise<void> {
   const dir = path.dirname(filePath)
   await ensureDir(dir)
-  await fs.promises.writeFile(filePath, JSON.stringify(data, null, 2), 'utf-8')
+  const temporaryPath = path.join(dir, `.${path.basename(filePath)}.${randomUUID()}.tmp`)
+  try {
+    await fs.promises.writeFile(temporaryPath, JSON.stringify(data, null, 2), { encoding: 'utf-8', flag: 'wx' })
+    await fs.promises.rename(temporaryPath, filePath)
+  } finally {
+    await fs.promises.rm(temporaryPath, { force: true }).catch(() => {})
+  }
 }

@@ -1,188 +1,160 @@
-import { execFile, exec } from 'child_process'
-import { getYtdlpPath, getYtdlpBinDir } from '../../utils/pathUtils'
-import { ensureDir, fileExists, getFileSize } from '../../utils/fileUtils'
+import { execFile } from 'node:child_process'
+import { stat } from 'node:fs/promises'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import { getBundledMediaToolsDir, getUserMediaToolsDir } from '../../utils/pathUtils'
 
 export type InitProgressCallback = (percent: number, status: string) => void
 
-const YTDLP_DOWNLOAD_URL =
-  'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe'
+type MediaToolsReady = {
+  status: 'ready'
+  version: string
+  ffmpegVersion: string
+  ytdlpPath: string
+  ffmpegPath: string
+}
 
-const MIN_YTDLP_SIZE = 5 * 1024 * 1024 // 5MB，yt-dlp.exe 约 15MB+
+export type MediaToolsInitResult = MediaToolsReady | { status: 'error'; error: string }
 
-let ytdlpReady = false
-let ytdlpVersion = ''
+type MediaTool = {
+  filename: string
+  versionArg: string
+  versionPattern: RegExp
+}
 
-/** 通过 exec 检查 yt-dlp 版本（比 spawn 更可靠） */
-function getVersionViaExec(exePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    // 使用引号包裹路径以处理空格
-    exec(`"${exePath}" --version`, { timeout: 15000, windowsHide: true }, (error, stdout, stderr) => {
-      if (error) {
-        reject(new Error(`版本检测失败: ${error.message} | stderr: ${stderr}`))
-        return
-      }
-      const version = stdout.trim()
-      resolve(version)
+type ToolProbe = { path: string; version: string } | { error: string }
+
+const ytDlp: MediaTool = {
+  filename: 'yt-dlp.exe',
+  versionArg: '--version',
+  versionPattern: /^(\d{4}\.\d{1,2}\.\d{1,2}\S*)$/
+}
+
+const ffmpeg: MediaTool = {
+  filename: 'ffmpeg.exe',
+  versionArg: '-version',
+  versionPattern: /^ffmpeg version\s+(\S+)/m
+}
+
+const execFileAsync = promisify(execFile)
+const progressListeners = new Set<InitProgressCallback>()
+
+let result: MediaToolsInitResult | undefined
+let initialization: Promise<MediaToolsInitResult> | undefined
+let lastProgress: { percent: number; status: string } | undefined
+
+async function probeTool(executable: string, tool: MediaTool): Promise<ToolProbe> {
+  try {
+    if (!(await stat(executable)).isFile()) return { error: `${executable} 不是文件` }
+    const { stdout } = await execFileAsync(executable, [tool.versionArg], {
+      timeout: 15000,
+      windowsHide: true,
+      maxBuffer: 64 * 1024
     })
-  })
+    const version = tool.versionPattern.exec(stdout.trim())?.[1]
+    if (!version) return { error: `${executable} 返回了无法识别的版本信息` }
+    return { path: executable, version }
+  } catch (error) {
+    const failure = error as NodeJS.ErrnoException & { killed?: boolean }
+    if (failure.code === 'ENOENT') return { error: `${executable} 缺失` }
+    if (failure.killed) return { error: `${executable} 版本检测超时` }
+    return { error: `${executable} 无法运行或读取，请检查文件和访问权限` }
+  }
 }
 
-/** 检查 yt-dlp 是否已安装且可用 */
-async function checkYtdlp(): Promise<string | null> {
-  const ytdlpPath = getYtdlpPath()
-  console.log('[ytdlp] 检测路径:', ytdlpPath)
-
-  const exists = await fileExists(ytdlpPath)
-  if (!exists) {
-    console.log('[ytdlp] 文件不存在')
-    return null
+async function findTool(tool: MediaTool, directories: string[]): Promise<ToolProbe> {
+  const errors: string[] = []
+  for (const directory of directories) {
+    const probe = await probeTool(path.join(directory, tool.filename), tool)
+    if (!('error' in probe)) return probe
+    errors.push(probe.error)
   }
+  return { error: errors.join('；') }
+}
 
-  const size = await getFileSize(ytdlpPath)
-  console.log('[ytdlp] 文件大小:', size, 'bytes')
-
-  // 文件太小说明不完整
-  if (size < MIN_YTDLP_SIZE) {
-    console.log('[ytdlp] 文件不完整（过小），将重新下载')
-    return null
-  }
-
+function notify(listener: InitProgressCallback, percent: number, status: string): void {
   try {
-    const version = await getVersionViaExec(ytdlpPath)
-    console.log('[ytdlp] 版本:', version)
-    if (version && /^\d{4}\.\d{2}\.\d{2}/.test(version)) {
-      return version
+    listener(percent, status)
+  } catch (error) {
+    console.warn('[ytdlp] 初始化进度通知失败', error)
+  }
+}
+
+function reportProgress(percent: number, status: string): void {
+  lastProgress = { percent, status }
+  for (const listener of [...progressListeners]) notify(listener, percent, status)
+}
+
+function readyStatus(ready: MediaToolsReady): string {
+  return `yt-dlp ${ready.version} 和 FFmpeg ${ready.ffmpegVersion} 已就绪`
+}
+
+async function initialize(): Promise<MediaToolsInitResult> {
+  reportProgress(0, '正在检测 yt-dlp 和 FFmpeg...')
+  const userDir = getUserMediaToolsDir()
+  const directories = [getBundledMediaToolsDir(), userDir]
+  const [downloader, converter] = await Promise.all([
+    findTool(ytDlp, directories),
+    findTool(ffmpeg, directories)
+  ])
+
+  if ('error' in downloader || 'error' in converter) {
+    const details = [downloader, converter].flatMap((probe) => 'error' in probe ? [probe.error] : [])
+    return {
+      status: 'error',
+      error: `媒体工具检测失败。请重新安装应用，或将可用的 yt-dlp.exe 和 ffmpeg.exe 放到 ${userDir} 后重试。${details.join('；')}`
     }
-    console.log('[ytdlp] 版本格式不匹配:', version)
-    // 大文件存在即认为可用，版本格式可能不标准
-    return `已安装`
-  } catch (err) {
-    console.error('[ytdlp] 运行 --version 失败:', err)
-    // 文件存在且大小足够，仍认为可用
-    if (size >= MIN_YTDLP_SIZE) {
-      console.log('[ytdlp] 文件大小足够，认为已就绪')
-      return '已安装'
-    }
-    return null
+  }
+
+  return {
+    status: 'ready',
+    version: downloader.version,
+    ffmpegVersion: converter.version,
+    ytdlpPath: downloader.path,
+    ffmpegPath: converter.path
   }
 }
 
-/** 使用 PowerShell Invoke-WebRequest 下载文件（自动走 Windows 系统代理） */
-async function downloadViaPS(url: string, destPath: string, onProgress: InitProgressCallback): Promise<void> {
-  return new Promise((resolve, reject) => {
-    onProgress(10, '正在通过 PowerShell 下载 yt-dlp...')
-
-    const psScript = [
-      '$ProgressPreference = "SilentlyContinue"',
-      `Invoke-WebRequest -Uri "${url}" -OutFile "${destPath}" -UseBasicParsing`
-    ].join('; ')
-
-    let progressTimer: NodeJS.Timeout | null = null
-
-    const child = execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', psScript],
-      { timeout: 300000 },
-      (error, _stdout, stderr) => {
-        if (progressTimer) clearInterval(progressTimer)
-        if (error) {
-          reject(new Error(`PowerShell 下载失败: ${stderr || error.message}`))
-          return
-        }
-        onProgress(90, '下载完成，验证中...')
-        resolve()
-      }
-    )
-
-    // 模拟进度（PS不输出进度）
-    let tick = 15
-    progressTimer = setInterval(() => {
-      tick = Math.min(tick + 5, 85)
-      onProgress(tick, '正在下载 yt-dlp.exe（约 15MB）...')
-    }, 3000)
-
-    child.on('error', (err) => {
-      if (progressTimer) clearInterval(progressTimer)
-      reject(new Error(`启动 PowerShell 失败: ${err.message}`))
-    })
-  })
-}
-
-/** 备用：使用 curl.exe 下载（Windows 10+ 内置） */
-async function downloadViaCurl(url: string, destPath: string, onProgress: InitProgressCallback): Promise<void> {
-  return new Promise((resolve, reject) => {
-    onProgress(10, '正在通过 curl 下载 yt-dlp...')
-
-    execFile(
-      'curl.exe',
-      ['-L', '-o', destPath, '-#', url],
-      { timeout: 300000 },
-      (error, _stdout, stderr) => {
-        if (error) {
-          reject(new Error(`curl 下载失败: ${stderr || error.message}`))
-          return
-        }
-        onProgress(90, '下载完成...')
-        resolve()
-      }
-    )
-  })
-}
-
-/** 从 GitHub 下载 yt-dlp.exe */
-async function downloadYtdlp(onProgress: InitProgressCallback): Promise<void> {
-  const ytdlpPath = getYtdlpPath()
-  const binDir = getYtdlpBinDir()
-  await ensureDir(binDir)
-  console.log('[ytdlp] 开始下载到:', ytdlpPath)
-
-  // 优先使用 PowerShell
-  try {
-    await downloadViaPS(YTDLP_DOWNLOAD_URL, ytdlpPath, onProgress)
-    console.log('[ytdlp] PowerShell 下载完成')
-    return
-  } catch (err) {
-    console.error('[ytdlp] PowerShell 下载失败，尝试 curl:', err)
+/** 为启动和 IPC 调用共享一次工具检测，并向后来加入的调用者重放最新进度。 */
+export function initYtdlp(onProgress?: InitProgressCallback): Promise<MediaToolsInitResult> {
+  if (result?.status === 'ready') {
+    if (onProgress) notify(onProgress, 100, readyStatus(result))
+    return Promise.resolve(result)
   }
 
-  // 备用：curl.exe
-  await downloadViaCurl(YTDLP_DOWNLOAD_URL, ytdlpPath, onProgress)
-  console.log('[ytdlp] curl 下载完成')
-}
-
-/** 初始化 yt-dlp（检测 → 下载 → 验证） */
-export async function initYtdlp(
-  onProgress: InitProgressCallback
-): Promise<{ status: 'ready' | 'error'; version?: string; error?: string }> {
-  onProgress(0, '正在检测 yt-dlp...')
-  const existingVersion = await checkYtdlp()
-
-  if (existingVersion) {
-    ytdlpReady = true
-    ytdlpVersion = existingVersion
-    onProgress(100, `yt-dlp ${existingVersion} 已就绪`)
-    return { status: 'ready', version: existingVersion }
+  if (onProgress && !progressListeners.has(onProgress)) {
+    progressListeners.add(onProgress)
+    if (lastProgress) notify(onProgress, lastProgress.percent, lastProgress.status)
   }
 
-  try {
-    onProgress(0, '首次使用，正在下载 yt-dlp...')
-    await downloadYtdlp(onProgress)
-
-    onProgress(99, '正在验证...')
-    const version = await checkYtdlp()
-    if (version) {
-      ytdlpReady = true
-      ytdlpVersion = version
-      onProgress(100, `yt-dlp ${version} 安装成功！`)
-      return { status: 'ready', version }
-    } else {
-      return { status: 'error', error: 'yt-dlp 下载后验证失败，请手动重启应用重试' }
-    }
-  } catch (err) {
-    const error = err instanceof Error ? err.message : '未知错误'
-    return { status: 'error', error }
+  if (!initialization) {
+    initialization = Promise.resolve()
+      .then(initialize)
+      .catch((error: unknown): MediaToolsInitResult => ({
+        status: 'error',
+        error: `无法检测媒体工具。${error instanceof Error ? error.message : '请重启应用后重试。'}`
+      }))
+      .then((initialResult) => {
+        result = initialResult
+        if (initialResult.status === 'ready') reportProgress(100, readyStatus(initialResult))
+        return initialResult
+      })
+      .finally(() => {
+        initialization = undefined
+        progressListeners.clear()
+        lastProgress = undefined
+      })
   }
+
+  return initialization
 }
 
-export function isYtdlpReady(): boolean { return ytdlpReady }
-export function getYtdlpVersion(): string { return ytdlpVersion }
+function requireReadyTools(): MediaToolsReady {
+  if (result?.status === 'ready') return result
+  throw new Error(result?.error ?? '媒体工具尚未就绪，请先初始化 yt-dlp 和 FFmpeg。')
+}
+
+export function getYtdlpPath(): string { return requireReadyTools().ytdlpPath }
+export function getFfmpegPath(): string { return requireReadyTools().ffmpegPath }
+export function isYtdlpReady(): boolean { return result?.status === 'ready' }
+export function getYtdlpVersion(): string { return result?.status === 'ready' ? result.version : '' }

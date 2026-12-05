@@ -7,11 +7,14 @@ export default function DownloadList(): React.ReactElement | null {
   const items = getItems()
   if (items.length === 0) return null
 
-  const hasCompleted = items.some(i => i.status === 'completed' || i.status === 'failed')
+  const hasCompleted = items.some(i => i.status === 'completed' || i.status === 'failed' || i.status === 'cancelled')
 
   const handleCancel = async (taskId: string) => {
-    await window.electronAPI.cancelDownload(taskId)
-    removeItem(taskId)
+    try {
+      await window.electronAPI.cancelDownload(taskId)
+    } catch (error) {
+      console.error('取消下载失败', error)
+    }
   }
 
   const handleOpenFile = (filePath: string) => window.electronAPI.openFile(filePath)

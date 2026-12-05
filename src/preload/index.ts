@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { ElectronAPI, DownloadProgress, DownloadCompleted, DownloadFailed, YtdlpInitProgress } from './types'
+import type { ElectronAPI, DownloadRequest, DownloadProgress, DownloadCompleted, DownloadFailed, DownloadCancelled, YtdlpInitProgress } from './types'
 import { IPC_CHANNELS } from './types'
 
 const electronAPI: ElectronAPI = {
@@ -10,8 +10,7 @@ const electronAPI: ElectronAPI = {
   parseVideo: (url: string) => ipcRenderer.invoke(IPC_CHANNELS.VIDEO_PARSE, { url }),
 
   // 开始下载
-  downloadVideo: (url: string, formatId: string, outputDir: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.VIDEO_DOWNLOAD, { url, formatId, outputDir }),
+  downloadVideo: (request: DownloadRequest) => ipcRenderer.invoke(IPC_CHANNELS.VIDEO_DOWNLOAD, request),
 
   // 取消下载
   cancelDownload: (taskId: string) =>
@@ -53,6 +52,12 @@ const electronAPI: ElectronAPI = {
     const listener = (_: unknown, data: DownloadFailed) => callback(data)
     ipcRenderer.on(IPC_CHANNELS.DOWNLOAD_FAILED, listener)
     return () => ipcRenderer.removeListener(IPC_CHANNELS.DOWNLOAD_FAILED, listener)
+  },
+
+  onDownloadCancelled: (callback: (data: DownloadCancelled) => void) => {
+    const listener = (_: unknown, data: DownloadCancelled) => callback(data)
+    ipcRenderer.on(IPC_CHANNELS.DOWNLOAD_CANCELLED, listener)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.DOWNLOAD_CANCELLED, listener)
   },
 
   onYtdlpInitProgress: (callback: (data: YtdlpInitProgress) => void) => {
